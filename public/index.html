@@ -167,17 +167,26 @@
       const CHECKBOX_COUNT = 100;
       const socket = io();
 
-      new Array(CHECKBOX_COUNT).fill(null).forEach((_, index) => {
-        const input = document.createElement("input");
-        input.type = "checkbox";
-        input.id = `checkbox-${index}`;
-        container.appendChild(input);
+      window.addEventListener("load", async (event) => {
+        const response = await fetch("/checkboxes", { method: "GET" });
+        const data = await response.json();
 
-        input.addEventListener("change", (event) => {
-          const checked = event.target.checked;
-          console.log("checkbox changed: ", { index, checked });
-          socket.emit("client:checkbox:change", { index, checked });
-        });
+        if (data && data.checkboxState) {
+          data.checkboxState.forEach((serverValue, index) => {
+            const input = document.createElement("input");
+            input.type = "checkbox";
+            input.id = `checkbox-${index}`;
+            input.checked = serverValue;
+
+            input.addEventListener("change", (event) => {
+              const checked = event.target.checked;
+              console.log("client: checkbox changed: ", { index, checked });
+              socket.emit("client:checkbox:change", { index, checked });
+            });
+
+            container.appendChild(input);
+          });
+        }
       });
 
       socket.on("server:checkbox:change", (data) => {
