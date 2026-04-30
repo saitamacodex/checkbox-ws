@@ -13,6 +13,15 @@ async function main() {
   const io = new Server();
   io.attach(server);
 
+  // socket io handlers
+  io.on("connection", (socket) => {
+    console.log(`Socket connected`, { id: socket.id });
+
+    socket.on("client:checkbox:change", (data) => {
+      io.emit("server:checkbox:change", data);
+    });
+  });
+
   // express handlers
   app.use(express.static(path.resolve("./public")));
   app.get("/health", (req, res) => {
