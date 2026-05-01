@@ -8,6 +8,8 @@ import { publisher, subscriber, redis } from "./redis-connection.js";
 const CHECKBOX_COUNT = 100;
 const CHECKBOX_STATE_KEY = "checkbox-state";
 
+const reateLimitingHashMap = new Map();
+
 // create in memory store for checkbox states
 // when new user joins they can get the current state of all checkboxes
 // which means whenever server starts all checkboxes will be unchecked, and when user checks/unchecks a checkbox the state will be updated and broadcasted to all users.
@@ -56,6 +58,20 @@ async function main() {
       // below we are sending back to client and storing the state
       // io.emit("server:checkbox:change", data);
       // state.checkboxes[data.index] = data.checked;
+
+      // rate limit logic
+      const lastOperationTime = reateLimitingHashMap.get(socket.id);
+      if (lastOperationTime) {
+        const currentTime = Date.now();
+        const timeElapsed = currentTime - lastOperationTime;
+        if (timeElapsed < 5000) {
+          socket.emit("server:limit:error", {
+            error: `please wait for ${5000 - timeElapsed}`,
+          });
+          return;
+        }
+      }
+      reateLimitingHashMap.set(socket.id, Date.now());
 
       // now we will move the state management to redis, so even if new server instance comes up, it will get the updated state from redis
       const existingState = await redis.get(CHECKBOX_STATE_KEY);
