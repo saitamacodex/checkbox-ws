@@ -3,18 +3,23 @@ import path from "node:path";
 
 import express from "express";
 import { Server } from "socket.io";
-import { publisher, subscriber } from "./redis-connection.js";
+import { publisher, subscriber, redis } from "./redis-connection.js";
 
 const CHECKBOX_COUNT = 100;
+const CHECKBOX_STATE_KEY = "checkbox-state";
 
 // create in memory store for checkbox states
 // when new user joins they can get the current state of all checkboxes
-const state = {
-  checkboxes: new Array(CHECKBOX_COUNT).fill(false),
-  // which means whenever server starts all checkboxes will be unchecked, and when user checks/unchecks a checkbox the state will be updated and broadcasted to all users.
-};
+// which means whenever server starts all checkboxes will be unchecked, and when user checks/unchecks a checkbox the state will be updated and broadcasted to all users.
+/**
+    const state = {
+        checkboxes: new Array(CHECKBOX_COUNT).fill(false),
+    };
+    // commenting out as we are moving to redis for state management
+*/
 // this is the single source of truth for checkbox states
 // but this state is on the individual server, so if we have multiple instances of the server running, then other servers will not have the updated state, so we need to use redis to sync the state accross all servers, so whenever there is a change in checkbox state, we will publish it to redis and all servers will subscribe to that channel and update their state accordingly and broadcast it to all users.
+// redis will act as a single source of truth for checkbox states, and all servers will subscribe to the changes in checkbox states and update their state accordingly and broadcast it to all users, so that all users will have the same state of checkboxes regardless of which server they are connected to.
 
 // **************************************************************************
 // this is the main function which will start the server and handle all the logic
@@ -36,7 +41,7 @@ async function main() {
     if (channel === "internal-server:checkbox:change") {
       const { index, checked } = JSON.parse(message);
       // update the state and broadcast it to all users
-      state.checkboxes[index] = checked;
+      //   state.checkboxes[index] = checked; // as we are moving to redis for state management, we will not update state here.
       // broadcast it to all users
       io.emit("server:checkbox:change", { index, checked });
     }
@@ -52,6 +57,20 @@ async function main() {
       // io.emit("server:checkbox:change", data);
       // state.checkboxes[data.index] = data.checked;
 
+      // now we will move the state management to redis, so even if new server instance comes up, it will get the updated state from redis
+      const existingState = await redis.get(CHECKBOX_STATE_KEY);
+      if (existingState) {
+        const remoteData = JSON.parse(existingState);
+        remoteData[data.index] = data.checked;
+        await redis.set(CHECKBOX_STATE_KEY, JSON.stringify(remoteData));
+      } else {
+        // if there is no existing state in redis, then we will create a new state with all checkboxes unchecked means
+        await redis.set(
+          CHECKBOX_STATE_KEY,
+          JSON.stringify(new Array(CHECKBOX_COUNT).fill(false)),
+        );
+      }
+
       // now we have introduced redis, so we will just relay it to the redis server (publish it to server) and the redis server will take care of broadcasting it to all users and updating the state
       await publisher.publish(
         "internal-server:checkbox:change",
@@ -65,8 +84,16 @@ async function main() {
   app.get("/health", (req, res) => {
     res.json({ healthy: "OK" });
   });
-  app.get("/checkboxes", (req, res) => {
-    res.json({ checkboxState: state.checkboxes });
+
+  app.get("/checkboxes", async (req, res) => {
+    // res.json({ checkboxState: state.checkboxes });
+    // now we will get the state from redis and send it to client
+    const existingState = await redis.get(CHECKBOX_STATE_KEY);
+    if (existingState) {
+      const remoteData = JSON.parse(existingState);
+      return res.json({ checkboxState: remoteData });
+    }
+    return res.json({ checkboxState: new Array(CHECKBOX_COUNT).fill(false) });
   });
 
   server.listen(PORT, () => {
